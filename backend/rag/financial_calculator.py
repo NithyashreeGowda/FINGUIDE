@@ -63,8 +63,11 @@ def calculate_cagr(start_value: Any, end_value: Any, years: Any) -> dict[str, An
     start = _coerce_float(start_value, "start_value")
     end = _coerce_float(end_value, "end_value")
     periods = _coerce_float(years, "years")
-    if start == 0:
-        raise ValueError("start_value cannot be zero when calculating CAGR.")
+    if start <= 0:
+      raise ValueError("start_value must be greater than zero when calculating CAGR.")
+
+    if end < 0:
+       raise ValueError("end_value cannot be negative when calculating CAGR.")
     if periods <= 0:
         raise ValueError("years must be greater than zero.")
     cagr = ((end / start) ** (1.0 / periods) - 1.0) * 100.0
