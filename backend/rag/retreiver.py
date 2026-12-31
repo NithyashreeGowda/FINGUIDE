@@ -124,6 +124,7 @@ class FinancialRetriever:
                 "financial_year": financial_year,
                 "document_type": document_type,
                 "scope": scope,
+                "verification_status": "verified",
             }.items()
             if value is not None
         }

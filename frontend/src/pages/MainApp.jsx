@@ -43,7 +43,9 @@ export default function MainApp({
 
   const toggleSidebar = () => {
     setSidebarOpen((open) => {
-      try { localStorage.setItem("fg_sidebar", open ? "closed" : "open"); } catch {}
+      try { localStorage.setItem("fg_sidebar", open ? "closed" : "open"); } catch {
+        // Saving the sidebar preference is optional.
+      }
       return !open;
     });
   };

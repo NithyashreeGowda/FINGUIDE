@@ -655,7 +655,7 @@ def change_password(
         {
             "$set": {
                 "password_hash": _hash_pw(
-                    user["current_password"]
+                    body.new_password
                 )
             }
         }

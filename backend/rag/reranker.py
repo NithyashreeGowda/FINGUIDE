@@ -451,6 +451,85 @@ class EvidenceReranker:
                 - noise_penalty_weight * noise_score
             )
 
+            # Query-aware ranking for consolidated financial results.
+            query_text = self._normalize_text(query)
+            evidence_normalized = self._normalize_text(evidence_text)
+
+            if "consolidated" in query_text:
+                is_consolidated_statement = (
+                    "consolidated statement of profit and loss"
+                    in evidence_normalized
+                )
+
+                is_standalone_statement = (
+                    "standalone financial statements"
+                    in evidence_normalized
+                    or "standalone statement of profit and loss"
+                    in evidence_normalized
+                )
+
+                has_exact_revenue_metric = (
+                    "revenue from operations"
+                    in evidence_normalized
+                )
+
+                has_segment_revenue = (
+                    "segment revenue" in evidence_normalized
+                    or "segment results" in evidence_normalized
+                )
+
+                if is_consolidated_statement:
+                    rerank_score += 0.20
+
+                if has_exact_revenue_metric:
+                    rerank_score += 0.10
+
+                if is_standalone_statement:
+                    rerank_score -= 0.25
+
+                if has_segment_revenue and not is_consolidated_statement:
+                    rerank_score -= 0.10
+
+            # Query-aware ranking for consolidated financial results.
+            query_text = self._normalize_text(query)
+            evidence_normalized = self._normalize_text(evidence_text)
+
+            if "consolidated" in query_text:
+                is_consolidated_statement = (
+                    "consolidated statement of profit and loss"
+                    in evidence_normalized
+                )
+
+                is_standalone_statement = (
+                    "standalone financial statements"
+                    in evidence_normalized
+                    or "standalone statement of profit and loss"
+                    in evidence_normalized
+                )
+
+                has_exact_revenue_metric = (
+                    "revenue from operations"
+                    in evidence_normalized
+                )
+
+                has_segment_revenue = (
+                    "segment revenue" in evidence_normalized
+                    or "segment results" in evidence_normalized
+                )
+
+                if is_consolidated_statement:
+                    rerank_score += 0.20
+
+                if has_exact_revenue_metric:
+                    rerank_score += 0.10
+
+                if is_standalone_statement:
+                    rerank_score -= 0.25
+
+                if has_segment_revenue and not is_consolidated_statement:
+                    rerank_score -= 0.10
+
+
             result = candidate.copy()
 
             result["semantic_score"] = semantic_score

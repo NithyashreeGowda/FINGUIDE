@@ -1,3 +1,4 @@
+from decision_api import router as decision_router
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 try:
@@ -44,3 +45,4 @@ def startup():
 @app.get("/health")
 def health():
     return {"ok": True}
+app.include_router(decision_router)

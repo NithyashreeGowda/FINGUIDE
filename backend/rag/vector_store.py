@@ -116,6 +116,7 @@ class VectorStore:
             "financial_year",
             "document_type",
             "scope",
+            "verification_status",
         }
         unsupported_filters = set(metadata_filters) - supported_filters
         if unsupported_filters:

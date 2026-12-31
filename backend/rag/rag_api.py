@@ -172,15 +172,11 @@ def rag_query(request: RAGRequest):
         for result in results:
             item = dict(result)
 
-            
+
             # Preserve unknown dates instead of treating evidence as current.
             if not item.get("date"):
                 item["date"] = None
 
-            if "document_type" not in item:
-                item["document_type"] = (
-                    "official_company_report"
-                )
 
             evidence.append(
                 _json_safe(item)
@@ -195,6 +191,8 @@ def rag_query(request: RAGRequest):
             freshness_period_months=(
                 request.freshness_period_months
             ),
+            requested_financial_year=request.financial_year,
+            registry=source_registry,
         )
 
         return {

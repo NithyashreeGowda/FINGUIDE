@@ -3,10 +3,14 @@ import {
   ArrowUp,
   CheckCircle2,
   AlertTriangle,
-  TrendingUp,
 } from "lucide-react";
 import MyProfile from "./MyProfile";
-import { addMessage, createConversation, createReceipt, getConversation } from "../api";
+import {
+  addMessage,
+  createConversation,
+  getConversation,
+  evaluateDecision,
+} from "../api";
 
 const SUGGESTED_QUERIES = [
   "Why was this recommended?",
@@ -22,22 +26,30 @@ function greeting() {
 
 export default function Assistant({ user, profileData, onProfileUpdated, openConvId }) {
   const [query, setQuery] = useState("");
+  const [company, setCompany] = useState("");
+  const [financialYear, setFinancialYear] = useState("");
   const [messages, setMessages] = useState([]);
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
   const [convId, setConvId] = useState(openConvId || null);
-  const [receipt, setReceipt] = useState({ status: "idle", msg: "" });
+
+  const [decisionResult, setDecisionResult] = useState(null);
+  const [decisionLoading, setDecisionLoading] = useState(false);
+  const [decisionError, setDecisionError] = useState("");
+
   const chatEndRef = useRef(null);
 
-  const { profile, completeness, context } = profileData;
+  const { profile, context } = profileData;
   const ready = context.status === "READY";
   const firstName = user.name.split(" ")[0];
-  
+
   const openEditor = () => setEditing(true);
-  
+
   // opened from History: load that saved conversation
   useEffect(() => {
     if (!openConvId) return;
+
+
     getConversation(openConvId)
       .then((c) =>
         setMessages(
@@ -47,8 +59,10 @@ export default function Assistant({ user, profileData, onProfileUpdated, openCon
           }))
         )
       )
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        // Keep the current screen if loading the conversation fails.
+});
+  }, [openConvId]);
 
   // keep the newest message in view
   useEffect(() => {
@@ -76,29 +90,31 @@ export default function Assistant({ user, profileData, onProfileUpdated, openCon
       /* chat still works if saving fails */
     }
   };
+     const runDecisionCheck = async () => {
+  setDecisionLoading(true);
+  setDecisionError("");
+  setDecisionResult(null);
 
-  const saveReceipt = async () => {
-    setReceipt({ status: "saving", msg: "" });
-    try {
-      await createReceipt({
-        symbol: "NVDA",
-        name: "NVIDIA Corporation",
-        sentiment: "Positive",
-        confidence: 84,
-        reasons: [
-          "Strong alignment with your investment horizon and moderate risk profile, supported by positive recent financial signals.",
-          "Strong recent performance",
-          "Positive financial sentiment",
-          "Fits your investment horizon",
-        ],
-      });
-      setReceipt({ status: "saved", msg: "Saved. Follow it on the Track Record page." });
-    } catch (e) {
-      setReceipt({ status: "error", msg: e.message || "Could not save the receipt." });
-    }
-  };
-
-  /* EDIT PROFILE — opens inside the Assistant */
+  try {
+    const result = await evaluateDecision(
+      query.trim() || "Evaluate my financial decision readiness",
+      {
+    ...(company.trim() ? { company: company.trim() } : {}),
+    ...(financialYear.trim()
+      ? { financial_year: financialYear.trim() }
+      : {}),
+  }
+    );
+    setDecisionResult(result);
+  } catch (error) {
+    setDecisionError(
+      error.message || "Could not evaluate decision readiness."
+    );
+  } finally {
+    setDecisionLoading(false);
+  }
+};
+  /* EDIT PROFILE â€” opens inside the Assistant */
   if (editing) {
     return (
       <div className="assistant-page">
@@ -174,97 +190,86 @@ export default function Assistant({ user, profileData, onProfileUpdated, openCon
           </div>
         ) : (
           <div className="assistant-recommendation">
+  <div className="assistant-rec-header">
+    <div>
+      <div className="assistant-rec-label">DECISION ENGINE</div>
+      <h2>Decision Readiness</h2>
+    </div>
+  </div>
 
-            <div className="assistant-rec-header">
-              <div>
-                <div className="assistant-rec-label">PERSONALIZED ANALYSIS</div>
-                <h2>Recommended Investment</h2>
-              </div>
+  <p>
+    Evaluate whether your financial decision has passed the required
+    validation checks. A complete profile alone does not approve
+    an investment recommendation.
+  </p>
 
-              <div className="assistant-rec-confidence">
-                84%
-                <span>Confidence</span>
-              </div>
-            </div>
+  <div className="decision-inputs">
+  <label htmlFor="decision-company">Company (optional)</label>
+  <input
+    id="decision-company"
+    type="text"
+    value={company}
+    placeholder="e.g. Tata Consultancy Services"
+    onChange={(e) => setCompany(e.target.value)}
+  />
 
-            <div className="assistant-stock-row">
-              <div>
-                <div className="assistant-stock-name">NVIDIA Corporation</div>
-                <div className="assistant-stock-ticker">NVDA</div>
-              </div>
+  <label htmlFor="decision-financial-year">Financial Year (optional)</label>
+  <input
+    id="decision-financial-year"
+    type="text"
+    value={financialYear}
+    placeholder="e.g. 2025-26"
+    onChange={(e) => setFinancialYear(e.target.value)}
+  />
+</div>
 
-              <div className="assistant-sentiment">
-                <TrendingUp size={14} />
-                Positive
-              </div>
-            </div>
+<button
+  type="button"
+  onClick={runDecisionCheck}
+  disabled={decisionLoading}
+>
+  {decisionLoading ? "Checking..." : "Evaluate Decision Readiness"}
+</button>
 
-            <div className="assistant-rec-section">
-              <div className="assistant-rec-section-title">
-                Why this recommendation?
-              </div>
+{decisionError && <p role="alert">{decisionError}</p>}
 
-              <p>
-                Strong alignment with your investment horizon and moderate
-                risk profile, supported by positive recent financial signals.
-              </p>
-            </div>
+{decisionResult && (
+  <div className="assistant-rec-section">
+    <h3>Status: {decisionResult.decision?.status || "UNKNOWN"}</h3>
 
-            <div className="assistant-rec-columns">
-              <div className="assistant-rec-box assistant-advantage">
-                <div className="assistant-rec-box-title">
-                  <CheckCircle2 size={15} />
-                  Advantages
-                </div>
+    {typeof decisionResult.decision?.readiness_score === "number" && (
+      <p>
+        Readiness score: {decisionResult.decision.readiness_score.toFixed(1)} / 100
+      </p>
+    )}
 
-                <ul>
-                  <li>Strong recent performance</li>
-                  <li>Positive financial sentiment</li>
-                  <li>Fits your investment horizon</li>
-                </ul>
-              </div>
+    {decisionResult.decision?.reasons?.length > 0 && (
+      <>
+        <h4>Reasons</h4>
+        <ul>
+          {decisionResult.decision.reasons.map((reason, index) => (
+            <li key={index}>
+              {typeof reason === "string" ? reason : reason.message || JSON.stringify(reason)}
+            </li>
+          ))}
+        </ul>
+      </>
+    )}
 
-              <div className="assistant-rec-box assistant-risk">
-                <div className="assistant-rec-box-title">
-                  <AlertTriangle size={15} />
-                  Risks & Considerations
-                </div>
+    <p>
+      {decisionResult.message || "Evaluation completed. No recommendation was generated."}
+    </p>
 
-                <ul>
-                  <li>Market volatility</li>
-                  <li>Sector concentration</li>
-                  <li>Valuation risk</li>
-                </ul>
-              </div>
-            </div>
+    {decisionResult.decision?.allow_llm !== true && (
+      <p>Recommendation generation remains blocked until all required checks pass.</p>
+    )}
 
-            <div className="rc-save">
-              <button
-                type="button"
-                onClick={saveReceipt}
-                disabled={receipt.status === "saving" || receipt.status === "saved"}
-              >
-                {receipt.status === "saving"
-                  ? "Saving..."
-                  : receipt.status === "saved"
-                  ? "Tracking"
-                  : "Track this pick"}
-              </button>
-
-              <small
-                className={
-                  receipt.status === "saved"
-                    ? "ok"
-                    : receipt.status === "error"
-                    ? "bad"
-                    : ""
-                }
-              >
-                {receipt.msg || "Saves a receipt of this pick and tracks it against the market."}
-              </small>
-            </div>
-
-          </div>
+    {decisionResult.decision?.allow_llm === true && (
+      <p>Decision gates passed. Recommendation generation may proceed through the approved backend flow.</p>
+    )}
+  </div>
+)}
+</div>
         )}
 
       </div>

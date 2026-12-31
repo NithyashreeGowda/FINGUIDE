@@ -1,7 +1,8 @@
 from datetime import date, datetime
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 import re
-
+from .source_registry import FinancialSourceRegistry
 
 def _parse_date(value: Any) -> date | None:
     if value is None:
@@ -247,28 +248,63 @@ def calculate_claim_support(
     )
 
     # 3. Check the reporting period separately.
-    period_patterns = [
-        r"\bfy\s*20\d{2}\s*[-–]\s*\d{2,4}\b",
-        r"\b20\d{2}\s*[-–]\s*\d{2,4}\b",
-        r"\b\d{1,2}\s+\w+\s+20\d{2}\b",
-    ]
-
-    claim_periods = []
-    for pattern in period_patterns:
-        claim_periods.extend(
-            re.findall(pattern, claim_lower, flags=re.IGNORECASE)
-        )
-
-    matched_dates = [
-        period
-        for period in claim_periods
-        if re.search(re.escape(period), evidence_lower)
-    ]
-
-    period_supported = (
-        not claim_periods or bool(matched_dates)
+    # Normalize FY2024-25, FY 2024-25, and 2024-2025
+    # to the same canonical period: 2024-2025.
+    fy_pattern = re.compile(
+        r"\b(?:fy\s*)?(20\d{2})\s*(?:[-–—]|â€“|â€”)\s*(\d{2,4})\b",
+        flags=re.IGNORECASE,
     )
 
+    def extract_periods(text: str) -> list[tuple[str, str]]:
+        periods = []
+        for match in fy_pattern.finditer(text):
+            start_year = match.group(1)
+            end_year = match.group(2)
+
+            if len(end_year) == 2:
+                end_year = start_year[:2] + end_year
+
+            canonical = f"{start_year}-{end_year}"
+            periods.append((canonical, match.group(0).strip()))
+
+        return periods
+
+    claim_period_entries = extract_periods(claim_lower)
+    evidence_period_entries = extract_periods(evidence_lower)
+
+    claim_periods = [canonical for canonical, _ in claim_period_entries]
+    evidence_periods = {
+        canonical for canonical, _ in evidence_period_entries
+    }
+
+    # Retain the claim's original period text for reporting.
+    matched_dates = [
+        original
+        for canonical, original in claim_period_entries
+        if canonical in evidence_periods
+    ]
+
+    # Keep support for explicit calendar dates as well.
+    date_pattern = r"\b\d{1,2}\s+\w+\s+20\d{2}\b"
+    claim_calendar_dates = re.findall(
+        date_pattern, claim_lower, flags=re.IGNORECASE
+    )
+    evidence_calendar_dates = re.findall(
+        date_pattern, evidence_lower, flags=re.IGNORECASE
+    )
+
+    matched_calendar_dates = [
+        item for item in claim_calendar_dates
+        if item.casefold() in {
+            value.casefold() for value in evidence_calendar_dates
+        }
+    ]
+    matched_dates.extend(matched_calendar_dates)
+
+    period_supported = (
+        not claim_periods
+        or all(period in evidence_periods for period in claim_periods)
+    )
     # 4. Calculate the support score.
     core_score = (
         int(metric_supported) + int(number_supported)
@@ -288,6 +324,12 @@ def calculate_claim_support(
     else:
         claim_supported = False
         status = "NOT_SUPPORTED"
+
+    # A reporting-period mismatch must never pass validation.
+    if claim_periods and not period_supported:
+        claim_supported = False
+        status = "PERIOD_MISMATCH"
+        support_score = min(support_score, 0.49)
 
     return {
         "claim_support_score": round(support_score, 4),
@@ -433,12 +475,112 @@ def detect_evidence_conflicts(
         "values": observed_values,
         "conflicting_evidence": [],
     }
+_REGISTRY_SOURCE_TYPE_MAP = {
+    "company_ir": "official_company_report",
+    "official_exchange": "regulatory_filing",
+    "official_regulator": "regulatory_filing",
+}
 
+
+def _normalize_source_url(value: Any) -> str | None:
+    """Normalize HTTPS URLs before matching registry entries."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+
+    try:
+        parsed = urlsplit(value.strip())
+
+        if (
+            parsed.scheme.lower() != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return None
+
+        return urlunsplit((
+            "https",
+            parsed.netloc.lower(),
+            parsed.path or "/",
+            parsed.query,
+            "",
+        ))
+    except (TypeError, ValueError):
+        return None
+
+
+def _validate_registered_source(
+    evidence: dict,
+    registry: FinancialSourceRegistry,
+) -> dict:
+    """Check evidence against the configured source registry."""
+    result = {
+        "registry_matched": False,
+        "source_verified": False,
+        "verification_status": "unknown",
+        "source_type": None,
+        "source_type_known": False,
+        "registered_source_id": None,
+        "registry_error": None,
+    }
+
+    symbol = evidence.get("symbol")
+    source_url = _normalize_source_url(evidence.get("source_url"))
+
+    if not isinstance(symbol, str) or not symbol.strip() or not source_url:
+        result["verification_status"] = "unverified"
+        return result
+
+    try:
+        company = registry.get_company_by_symbol(symbol.strip())
+
+        if not company:
+            result["verification_status"] = "unverified"
+            return result
+
+        registered = registry.get_source_by_url(
+            company_id=company["company_id"],
+            url=source_url,
+        )
+    except Exception:
+        result["registry_error"] = "REGISTRY_LOOKUP_FAILED"
+        return result
+
+    if not registered:
+        result["verification_status"] = "unverified"
+        return result
+
+    result["registry_matched"] = True
+    result["registered_source_id"] = registered.get("source_id")
+
+    status = registered.get("verification_status")
+    result["verification_status"] = (
+        status if status in {"verified", "unverified"} else "unknown"
+    )
+
+    registered_type = registered.get("source_type")
+    mapped_type = _REGISTRY_SOURCE_TYPE_MAP.get(
+        registered_type.strip().lower()
+        if isinstance(registered_type, str)
+        else ""
+    )
+
+    result["source_type"] = mapped_type
+    result["source_type_known"] = mapped_type is not None
+    result["source_verified"] = (
+        result["registry_matched"]
+        and result["verification_status"] == "verified"
+        and result["source_type_known"]
+    )
+
+    return result
 def validate_evidence_source(
     evidence: dict,
     reference_date: str | date | datetime | None = None,
     source_type: str = "official_company_report",
     freshness_period_months: int = 12,
+    requested_financial_year: str | None = None,
+    registry: FinancialSourceRegistry | None = None,
 ) -> dict:
     """Score a source type and determine whether its evidence is recent."""
     if freshness_period_months <= 0:
@@ -451,12 +593,32 @@ def validate_evidence_source(
         "financial_news": 0.75,
         "third_party_report": 0.5,
     }
+    if registry is not None:
+        # The live API must use the registry as the source of truth.
+        registry_result = _validate_registered_source(evidence, registry)
+        verification_status = registry_result["verification_status"]
+        effective_source_type = (
+            registry_result.get("source_type") or source_type
+        )
+        source_verified = registry_result["source_verified"] is True
+    else:
+        # Standalone validation/tests may supply explicit verification
+        # metadata. This fallback is not used when the API passes a registry.
+        verification_status = evidence.get("verification_status", "unknown")
+        effective_source_type = evidence.get("source_type") or source_type
+        source_verified = (
+            verification_status == "verified"
+            and isinstance(effective_source_type, str)
+            and effective_source_type.strip().lower() in credibility_scores
+        )
+
+    source_type_known = (registry_result.get("source_type_known") is True) if registry is not None else (isinstance(effective_source_type, str) and effective_source_type.strip().lower() in credibility_scores)
     source_credibility_score = credibility_scores.get(
-        source_type.strip().lower(),
+        effective_source_type.strip().lower()
+        if isinstance(effective_source_type, str)
+        else "",
         0.0,
     )
-    verification_status = evidence.get("verification_status", "unknown")
-    source_verified = verification_status == "verified"
     if not source_verified:
         source_credibility_score = 0.0
 
@@ -484,12 +646,13 @@ def validate_evidence_source(
         return {
             "source": evidence.get("source"),
             "page": evidence.get("page"),
-            "source_type": source_type,
+            "source_type": effective_source_type,
             "source_credibility_score": source_credibility_score,
             "freshness_score": 0.0,
             "is_fresh": False,
             "verification_status": verification_status,
             "source_verified": source_verified,
+            "source_type_known": source_type_known,
         }
 
     age_days = (comparison_date - evidence_date).days
@@ -504,13 +667,45 @@ def validate_evidence_source(
     return {
         "source": evidence.get("source"),
         "page": evidence.get("page"),
-        "source_type": source_type,
+        "source_type": effective_source_type,
         "source_credibility_score": source_credibility_score,
         "freshness_score": round(freshness_score, 4),
         "is_fresh": is_fresh,
         "verification_status": verification_status,
         "source_verified": source_verified,
+        "source_type_known": source_type_known,
     }
+
+
+def _normalize_financial_year(value: str | None) -> str | None:
+    """Normalize financial-year labels such as FY2024-25."""
+    import re
+
+    if not value:
+        return None
+
+    value = str(value).strip().upper()
+    value = re.sub(r"^FY\s*", "", value)
+
+    match = re.fullmatch(
+        r"(20\d{2})\s*[-/–]\s*(\d{2}|20\d{2})",
+        value,
+    )
+    if not match:
+        return None
+
+    start_year = int(match.group(1))
+    end_text = match.group(2)
+    end_year = (
+        int(str(start_year)[:2] + end_text)
+        if len(end_text) == 2
+        else int(end_text)
+    )
+
+    if end_year != start_year + 1:
+        return None
+
+    return f"{start_year}-{end_year}"
 
 
 def validate_evidence(
@@ -520,6 +715,8 @@ def validate_evidence(
     reference_date=None,
     source_type: str = "official_company_report",
     freshness_period_months: int = 12,
+    requested_financial_year: str | None = None,
+    registry: FinancialSourceRegistry | None = None,
 ) -> dict:
     """
     Run the complete evidence-validation pipeline.
@@ -546,6 +743,8 @@ def validate_evidence(
             reference_date=reference_date,
             source_type=source_type,
             freshness_period_months=freshness_period_months,
+            requested_financial_year=requested_financial_year,
+            registry=registry,
         )
         for evidence in evidence_results
     ]
@@ -577,6 +776,79 @@ def validate_evidence(
         result.get("is_fresh", False)
         for result in source_validation
     )
+
+    requested_year = _normalize_financial_year(
+        requested_financial_year
+    )
+    # Explicit claim periods must agree with the requested period
+    # and the reporting years recorded in evidence metadata.
+    if claim and claim_support:
+        import re
+
+        claim_period_labels = re.findall(
+            r"\b(?:FY\s*)?20\d{2}\s*[-/]\s*(?:\d{2}|20\d{2})\b",
+            claim,
+            flags=re.IGNORECASE,
+        )
+
+        claim_periods = {
+            normalized
+            for label in claim_period_labels
+            if (
+                normalized := _normalize_financial_year(label)
+            ) is not None
+        }
+
+        evidence_metadata_years = {
+            normalized
+            for item in evidence_results
+            if (
+                normalized := _normalize_financial_year(
+                    item.get("financial_year")
+                )
+            ) is not None
+        }
+
+        requested_period_mismatch = (
+            requested_year is not None
+            and bool(claim_periods)
+            and any(
+                period != requested_year
+                for period in claim_periods
+            )
+        )
+
+        metadata_period_mismatch = (
+            bool(claim_periods)
+            and bool(evidence_metadata_years)
+            and not claim_periods.issubset(
+                evidence_metadata_years
+            )
+        )
+
+        if (
+            requested_period_mismatch
+            or metadata_period_mismatch
+        ):
+            claim_support["claim_supported"] = False
+            claim_support["status"] = "PERIOD_MISMATCH"
+            claim_support["claim_support_score"] = min(
+                claim_support.get("claim_support_score", 0.0),
+                0.49,
+            )
+    evidence_years_match = bool(requested_year) and all(
+        _normalize_financial_year(item.get("financial_year"))
+        == requested_year
+        for item in evidence_results
+    )
+
+    historical_year_match = (
+        requested_year is not None and evidence_years_match
+    )
+
+    # An explicitly requested, matching historical year can pass
+    # the freshness gate without changing the actual freshness score.
+    freshness_gate_passed = all_fresh or historical_year_match
     all_sources_verified = all(
         result.get("source_verified", False)
         for result in source_validation
@@ -603,7 +875,7 @@ def validate_evidence(
             else "SOURCE_VERIFICATION_UNKNOWN"
         )
         evidence_valid = False
-    elif not all_fresh:
+    elif not freshness_gate_passed:
         status = "LOW_EVIDENCE"
         evidence_valid = False
     else:
