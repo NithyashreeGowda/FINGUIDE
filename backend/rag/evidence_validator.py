@@ -612,6 +612,7 @@ def validate_evidence_source(
             and effective_source_type.strip().lower() in credibility_scores
         )
 
+    source_type_known = (registry_result.get("source_type_known") is True) if registry is not None else (isinstance(effective_source_type, str) and effective_source_type.strip().lower() in credibility_scores)
     source_credibility_score = credibility_scores.get(
         effective_source_type.strip().lower()
         if isinstance(effective_source_type, str)
@@ -651,6 +652,7 @@ def validate_evidence_source(
             "is_fresh": False,
             "verification_status": verification_status,
             "source_verified": source_verified,
+            "source_type_known": source_type_known,
         }
 
     age_days = (comparison_date - evidence_date).days
@@ -671,6 +673,7 @@ def validate_evidence_source(
         "is_fresh": is_fresh,
         "verification_status": verification_status,
         "source_verified": source_verified,
+        "source_type_known": source_type_known,
     }
 
 
