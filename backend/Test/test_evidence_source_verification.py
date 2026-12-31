@@ -13,6 +13,7 @@ def test_unverified_source_is_not_reported_as_valid_evidence():
         evidence_results=[{
             "text": "Revenue from operations was 100 crore.",
             "source": "Local annual report copy",
+            "source_type": "official_company_report",
             "date": "2026-03-01",
             "page": 1,
             "verification_status": "unverified",
@@ -32,6 +33,7 @@ def test_verified_source_can_pass_source_verification():
         evidence_results=[{
             "text": "Revenue from operations was 100 crore.",
             "source": "Verified annual report",
+            "source_type": "official_company_report",
             "date": "2026-03-01",
             "page": 1,
             "verification_status": "verified",

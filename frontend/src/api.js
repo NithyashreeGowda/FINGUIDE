@@ -158,3 +158,8 @@ export async function downloadHistoryExport({
 
   return response.blob();
 }
+export const evaluateDecision = (query,option = {}) =>
+  request("/api/decision/evaluate", {
+    method: "POST",
+    body: { query,...option },
+  });

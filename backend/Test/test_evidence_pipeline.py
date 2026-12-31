@@ -1,82 +1,59 @@
 import sys
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")
-
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from rag.evidence_validator import validate_evidence
+from rag.evidence_validator import calculate_claim_support
 
 
-def main():
-
-    evidence_results = [
-        {
-            "text": (
-                "Consolidated Statement of Profit and Loss. "
-                "Revenue from operations for the year ended "
-                "31 March 2025 was ₹9,80,136 crore."
-            ),
-            "source": "Reliance Industries Limited Annual Report 2024-25",
-            "company": "Reliance Industries Limited",
-            "document_type": "annual_report",
-            "date": "2025-03-31",
-            "page": 100,
-        }
-    ]
-
-    claim = (
-        "Reliance reported revenue from operations "
-        "of ₹9,80,136 crore in FY 2024-25."
+def test_fy_prefix_and_spacing_are_normalized():
+    result = calculate_claim_support(
+        claim=(
+            "Reliance revenue from operations was "
+            "980136 crore for FY2024-25."
+        ),
+        evidence_text=(
+            "Revenue from operations for 2024-25 "
+            "was 980136 crore."
+        ),
     )
 
-    result = validate_evidence(
-        evidence_results=evidence_results,
-        claim=claim,
-        metric="revenue from operations",
-        reference_date="2025-04-01",
-        source_type="official_company_report",
-        freshness_period_months=24,
+    assert result["claim_supported"] is True
+    assert result["status"] == "SUPPORTED"
+    assert result["claim_support_score"] == 1.0
+    assert result["matched_dates"]
+
+
+def test_different_financial_year_is_rejected():
+    result = calculate_claim_support(
+        claim=(
+            "Reliance revenue from operations was "
+            "980136 crore for FY2023-24."
+        ),
+        evidence_text=(
+            "Revenue from operations for FY2024-25 "
+            "was 980136 crore."
+        ),
     )
 
-    print("=" * 70)
-    print("COMPLETE EVIDENCE VALIDATION PIPELINE")
-    print("=" * 70)
-
-    print(f"\nEvidence valid: {result['evidence_valid']}")
-    print(f"Overall status: {result['status']}")
-
-    print("\nSOURCE VALIDATION")
-    print("-" * 70)
-
-    for item in result["source_validation"]:
-        print(f"Source: {item['source']}")
-        print(f"Page: {item['page']}")
-        print(
-            f"Credibility: "
-            f"{item['source_credibility_score']}"
-        )
-        print(
-            f"Freshness: "
-            f"{item['freshness_score']}"
-        )
-        print(
-            f"Fresh: "
-            f"{item['is_fresh']}"
-        )
-
-    print("\nCLAIM SUPPORT")
-    print("-" * 70)
-
-    print(result["claim_support"])
-
-    print("\nCONFLICT DETECTION")
-    print("-" * 70)
-
-    print(result["conflict_detection"])
+    assert result["claim_supported"] is False
+    assert result["status"] == "PERIOD_MISMATCH"
+    assert result["claim_support_score"] <= 0.49
 
 
-if __name__ == "__main__":
-    main()
+def test_full_year_and_short_year_are_equivalent():
+    result = calculate_claim_support(
+        claim=(
+            "Reliance revenue from operations was "
+            "980136 crore for 2024-2025."
+        ),
+        evidence_text=(
+            "Revenue from operations for FY 2024-25 "
+            "was 980136 crore."
+        ),
+    )
+
+    assert result["claim_supported"] is True
+    assert result["status"] == "SUPPORTED"
